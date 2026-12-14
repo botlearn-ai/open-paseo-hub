@@ -1,4 +1,4 @@
-# Maintaining Paseo Hub
+# Maintaining Open Paseo Hub
 
 This guide covers repository operations for maintainers. Product usage belongs in the
 [public Hub documentation](https://paseo.sh/docs/hub); architecture decisions live under
@@ -9,6 +9,7 @@ This guide covers repository operations for maintainers. Product usage belongs i
 The required checks match the jobs in [CI](.github/workflows/ci.yml):
 
 ```sh
+actionlint
 npm run typecheck
 npm run lint
 npm run format:check
@@ -28,56 +29,57 @@ reference.
 Use the repository formatter through `npm run format` or `npm run format:files`. This repository
 uses Oxfmt, not Prettier.
 
+## Integrate upstream
+
+The [sync workflow](.github/workflows/sync-upstream.yml) polls `getpaseo/hub:main` at
+16:00 UTC daily (00:00 Asia/Shanghai). Use **Run workflow** on main to catch up after a delay.
+An unchanged upstream needs no write credentials. With new commits the workflow creates or
+updates one PR from `automation/sync-upstream`. Review its commits, migrations, dependency
+changes and list of upstream workflow edits. Fork workflow files stay under local control.
+Port any relevant workflow changes in a separate reviewed PR.
+
+Install the dedicated private GitHub App only on this repository. Grant read/write access to
+contents, pull requests and issues. Configure the main-only `upstream-sync` environment with
+variable `SYNC_APP_CLIENT_ID` and secret `SYNC_APP_PRIVATE_KEY`. Rotate the key there and
+revoke the old one after verifying a sync. The installation token lets PR checks run automatically.
+Never give this App deployment credentials.
+
+If sync opens a conflict issue, merge the indicated upstream commit on the sync branch,
+resolve conflicts, keep the fork workflows, and run all checks. Push without forcing. Review
+the resulting PR and close the issue once resolved. Merge using a merge commit to retain
+upstream history and avoid repeated imports.
+
 ## Publish a release
 
-A Hub release is three artifacts: the `@getpaseo/hub` npm package, a multi-architecture
-container image, and a GitHub Release. npm is published locally; the tag publishes the other two.
-A release is not done until all three are out.
+Protected main requires a PR and a passing **CI Gate**, including workflow lint, release and
+sync tests and the nine application checks. PR jobs use hosted runners and read-only access.
+Only a successful main push calls the [release workflow](.github/workflows/release.yml).
+It obtains a short-lived AWS role by OIDC, builds Linux amd64 and arm64, and verifies the
+multi-platform index and its keyless Cosign signature before promoting the version.
 
-1. Update the version in `package.json` and `package-lock.json`.
-2. Add a matching `## <version> - YYYY-MM-DD` section to `CHANGELOG.md`. The changelog describes
-   the self-hosted release, so leave out changes that only affect the hosted service: plans,
-   pricing, trials, billing, and hosted usage limits.
-3. Run the release checks. `release:check` verifies release metadata, types, lint, formatting, the
-   production build, and the npm package contents.
+The version is `vYYYY.M.<CI run number>` using the commit's UTC date. The commit tag is
+`sha-<full commit>`. Both are immutable. Only the current main revision may move `latest`.
+GitHub Releases record the digest, upstream baseline, commits and migration changes.
+The package version tracks upstream independently and npm publication is disabled.
 
-   ```sh
-   npm run release:check
-   ```
+If publication fails, inspect the failed step and rerun failed jobs on the same CI run.
+The workflow reuses an existing commit image and rejects a conflicting version tag.
+Check both immutable tags and verify the digest as an authenticated registry reader:
 
-4. Commit the release preparation to `main` and push it.
-5. Publish npm from that clean `main` checkout, then verify the public package from a directory
-   outside the repository. Open the URL Hub prints, and stop it with Ctrl+C once the first-run
-   page loads.
+```sh
+cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/botlearn-ai/open-paseo-hub/.github/workflows/release.yml@refs/heads/main \
+  --certificate-github-workflow-sha "$COMMIT" "$IMAGE@$DIGEST"
+```
 
-   ```sh
-   npm whoami
-   npm publish --access public
-   npm view @getpaseo/hub version
-   cd "$(mktemp -d)" && npx @getpaseo/hub@<version>
-   ```
-
-6. Create an annotated tag on the release commit and push it:
-
-   ```sh
-   git tag -a v<version> <commit> -m "Paseo Hub v<version>"
-   git push origin v<version>
-   ```
-
-The tag must match both `package.json` and the changelog section. A tag push runs only the
-[Release](.github/workflows/release.yml) workflow; it does not rerun the main CI suite. The
-workflow publishes `ghcr.io/getpaseo/hub:<version>`, updates `latest` for stable releases, and
-creates or updates the GitHub Release from the matching changelog section. Prereleases do not
-move `latest`.
-
-Before announcing the release, verify the GitHub Release, anonymous access to both image tags, and
-that `npm view @getpaseo/hub dist-tags` shows the new version as `latest`. Later changes to the
-current changelog section update the existing release notes through
-[Release Notes Sync](.github/workflows/release-notes-sync.yml).
+Production promotion requires a separate reviewed DevOps PR pinned to that digest.
+Review migration SQL and confirm a restorable backup before deployment. Reverting an
+image does not reverse database changes. Keep deployment credentials and operational
+details outside this repository.
 
 ## Update public documentation
 
-Public Hub documentation lives in `getpaseo/paseo` under `public-docs/`. Open a companion PR
+Document fork-specific behavior in this repository. Upstream public Hub documentation lives in `getpaseo/paseo` under `public-docs/`. Open a companion PR
 when an API, interface, or user-facing workflow change affects what users need to know or do.
 Internal changes and fixes that restore expected behavior do not require new public docs.
 If existing documentation becomes inaccurate, correct it with the smallest necessary edit.

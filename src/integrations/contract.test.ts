@@ -1234,7 +1234,6 @@ run:
       tokenVerifier: "enroll-verifier-1",
       suggestedSlug: "build-mac",
       serverId: "srv-1",
-      daemonPublicKey: "pub-1",
       credentialVerifier: "cred-1",
       permissions: ["hub.execute"],
       now: new Date(),

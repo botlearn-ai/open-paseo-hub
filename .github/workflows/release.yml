@@ -1,14 +1,14 @@
 name: Release
 
 on:
-  workflow_call:
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: "Check CI eligibility without publishing an image or release"
+        type: boolean
+        default: false
 
-# CI calls this workflow only after its required gate. The repository/ref guard
-# also keeps forks and PRs from acquiring publisher credentials.
-permissions:
-  contents: write
-  id-token: write
-  actions: read
+permissions: {}
 
 concurrency:
   group: open-paseo-hub-release
@@ -21,8 +21,35 @@ env:
   IMAGE: 928112001319.dkr.ecr.us-east-1.amazonaws.com/open/open-paseo-hub
 
 jobs:
+  verify:
+    if: github.repository == 'botlearn-ai/open-paseo-hub' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_number: ${{ steps.ci.outputs.run_number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require successful push CI for this main commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-metadata.mjs verify-ci
+
   release:
-    if: github.repository == 'botlearn-ai/open-paseo-hub' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    if: ${{ !inputs.verify_only }}
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+    env:
+      CI_RUN_NUMBER: ${{ needs.verify.outputs.run_number }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

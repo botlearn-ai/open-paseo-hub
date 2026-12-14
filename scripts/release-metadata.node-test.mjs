@@ -4,7 +4,13 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { image, releaseMetadata, releaseNotes, validatePlatforms } from "./release-metadata.mjs";
+import {
+  image,
+  releaseMetadata,
+  releaseNotes,
+  validatePlatforms,
+  verifiedCiRunNumber,
+} from "./release-metadata.mjs";
 
 const sha = "a".repeat(40);
 const metadata = releaseMetadata({ sha, runNumber: 42, commitDate: "2026-12-31T23:30:00-02:00" });
@@ -30,6 +36,50 @@ test("invalid release inputs cannot enter output tags", () => {
       releaseMetadata({ sha, runNumber: 42, commitDate: "2026-12-14", ...input }),
     );
   }
+});
+
+test("manual releases use the successful main push CI number, even on repeat dispatch", () => {
+  const run = {
+    id: 123,
+    run_number: 42,
+    event: "push",
+    head_branch: "main",
+    head_sha: sha,
+    path: ".github/workflows/ci.yml",
+    status: "completed",
+    conclusion: "success",
+  };
+  const gate = { name: "CI Gate", head_sha: sha, status: "completed", conclusion: "success" };
+  const verify = (runs, jobs = [gate]) =>
+    verifiedCiRunNumber(sha, (path) => {
+      if (
+        path === `actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=${sha}&per_page=1`
+      )
+        return { workflow_runs: runs };
+      assert.equal(path, "actions/runs/123/jobs?filter=latest&per_page=100");
+      return { jobs };
+    });
+  assert.equal(verify([run]), 42);
+  assert.throws(() => verify([]), /CI/);
+  for (const changed of [
+    { event: "pull_request" },
+    { head_branch: "other" },
+    { head_sha: "b".repeat(40) },
+    { path: ".github/workflows/other.yml" },
+    { status: "in_progress" },
+    { conclusion: "failure" },
+    { conclusion: "cancelled" },
+    { run_number: 0 },
+  ])
+    assert.throws(() => verify([{ ...run, ...changed }, run]), /CI/);
+  for (const jobs of [
+    [],
+    [{ ...gate, name: "test" }],
+    [{ ...gate, head_sha: "b".repeat(40) }],
+    [{ ...gate, conclusion: "skipped" }],
+    [{ ...gate, conclusion: "failure" }],
+  ])
+    assert.throws(() => verify([run], jobs), /CI Gate/);
 });
 
 test("manifest requires both Linux architectures and permits build attestations", () => {
@@ -78,14 +128,23 @@ test("release contract guards publisher scope, signed digest and immutable promo
   assert.ok(workflow.includes("IMAGE: " + image));
   const registry = readFileSync(new URL("./release-registry.sh", import.meta.url), "utf8");
   assert.match(registry, /^repository=open\/open-paseo-hub$/m);
-  assert.match(workflow, /workflow_call:/);
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(ci, /release\.yml|^  release:|contents: write|id-token: write/m);
+  assert.match(ci, /name: CI Gate/);
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n/m);
+  assert.doesNotMatch(workflow, /^  (push|workflow_call|workflow_run|schedule|pull_request):/m);
+  assert.ok(workflow.includes("needs: verify\n    if: ${{ !inputs.verify_only }}"));
+  assert.ok(workflow.includes("CI_RUN_NUMBER: ${{ needs.verify.outputs.run_number }}"));
+  const verify = workflow.split("\n  release:\n")[0];
+  assert.match(verify, /node scripts\/release-metadata\.mjs verify-ci/);
+  assert.doesNotMatch(verify, /id-token: write|contents: write|configure-aws-credentials/);
   assert.match(
     workflow,
     /group: open-paseo-hub-release\n  queue: max\n  cancel-in-progress: false/,
   );
   assert.ok(workflow.includes("GH_REPO: ${{ github.repository }}"), "gh must target this fork");
   assert.match(workflow, /github\.repository == 'botlearn-ai\/open-paseo-hub'/);
-  assert.match(workflow, /github\.event_name == 'push'/);
+  assert.match(workflow, /github\.event_name == 'workflow_dispatch'/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /role\/open-paseo-hub-prod-us-publish/);
   assert.match(workflow, /cosign-release: v2\.6\.1/);

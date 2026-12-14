@@ -13,6 +13,32 @@ export function releaseMetadata({ sha, runNumber, commitDate }) {
   return { tag, shaTag: `sha-${sha}`, sha, image };
 }
 
+// Keep the original CI version sequence. Dispatching twice for a commit must
+// reuse its immutable tag, even when the Release workflow has a different counter.
+export function verifiedCiRunNumber(sha, api) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("A full commit SHA is required.");
+  const [run] = api(
+    `actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=${sha}&per_page=1`,
+  ).workflow_runs;
+  const passed = (entry) =>
+    entry.head_sha === sha && entry.status === "completed" && entry.conclusion === "success";
+  if (
+    !run ||
+    run.path !== ".github/workflows/ci.yml" ||
+    run.event !== "push" ||
+    run.head_branch !== "main" ||
+    !passed(run) ||
+    !Number.isSafeInteger(run.run_number) ||
+    run.run_number < 1
+  ) {
+    throw new Error(`Wait for successful main push CI on ${sha} before running Release.`);
+  }
+  const { jobs } = api(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
+  const gates = jobs.filter((job) => job.name === "CI Gate");
+  if (gates.length !== 1 || !passed(gates[0])) throw new Error(`CI Gate did not pass for ${sha}.`);
+  return run.run_number;
+}
+
 export function validatePlatforms(manifest) {
   const platforms = manifest.manifests
     ?.filter(({ platform }) => platform?.os !== "unknown")
@@ -52,13 +78,26 @@ const git = (...args) =>
 
 function main() {
   const [mode, output] = process.argv.slice(2);
+  if (mode === "verify-ci") {
+    const sha = process.env.GITHUB_SHA;
+    const runNumber = verifiedCiRunNumber(sha, (path) =>
+      JSON.parse(
+        execFileSync("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/${path}`], {
+          encoding: "utf8",
+        }),
+      ),
+    );
+    appendFileSync(process.env.GITHUB_OUTPUT, `run_number=${runNumber}\n`);
+    console.log(`Verified CI #${runNumber} for ${sha}.`);
+    return;
+  }
   if (mode === "platforms") {
     validatePlatforms(JSON.parse(readFileSync(output, "utf8")));
     return;
   }
   const metadata = releaseMetadata({
     sha: process.env.GITHUB_SHA,
-    runNumber: process.env.GITHUB_RUN_NUMBER,
+    runNumber: process.env.CI_RUN_NUMBER,
     commitDate: git("show", "-s", "--format=%cI", process.env.GITHUB_SHA),
   });
   if (mode === "metadata") {
@@ -95,7 +134,9 @@ function main() {
       }),
     );
   } else {
-    throw new Error("Usage: release-metadata.mjs metadata | platforms <manifest> | notes <output>");
+    throw new Error(
+      "Usage: release-metadata.mjs verify-ci | metadata | platforms <manifest> | notes <output>",
+    );
   }
 }
 

@@ -1,70 +1,155 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
+# CI calls this workflow only after its required gate. The repository/ref guard
+# also keeps forks and PRs from acquiring publisher credentials.
 permissions:
   contents: write
-  packages: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: open-paseo-hub-release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  IMAGE: 928112001319.dkr.ecr.us-east-1.amazonaws.com/open/paseo-hub
 
 jobs:
   release:
+    if: github.repository == 'botlearn-ai/open-paseo-hub' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Validate release metadata
-        id: release
+      - name: Prepare release metadata
+        id: metadata
+        run: |
+          node scripts/release-metadata.mjs metadata
+          git fetch --no-tags https://github.com/getpaseo/hub.git main:refs/remotes/upstream/main
+
+      - name: Check existing release tag
         env:
-          RELEASE_NOTES_PATH: ${{ runner.temp }}/release-notes.md
-        run: node scripts/release-metadata.mjs "${{ github.ref_name }}" "$RELEASE_NOTES_PATH"
+          RELEASE_TAG: ${{ steps.metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" > /dev/null; then
+            git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+            test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
+        with:
+          unset-current-credentials: true
+          role-to-assume: arn:aws:iam::928112001319:role/open-paseo-hub-prod-us-publish
+          role-session-name: open-paseo-hub-${{ github.run_id }}
+          aws-region: us-east-1
+          allowed-account-ids: "928112001319"
+
+      - name: Log in to ECR
+        run: aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}"
+
+      - name: Discover previously built commit
+        id: existing
+        env:
+          SHA_TAG: ${{ steps.metadata.outputs.shaTag }}
+        run: bash scripts/release-registry.sh discover
 
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        if: steps.existing.outputs.digest == ''
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Sign in to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and publish release image
+      - name: Build and publish immutable commit image
+        if: steps.existing.outputs.digest == ''
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.release.outputs.image_tags }}
+          tags: ${{ env.IMAGE }}:${{ steps.metadata.outputs.shaTag }}
           labels: |
-            org.opencontainers.image.source=https://github.com/getpaseo/hub
-            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.source=https://github.com/botlearn-ai/open-paseo-hub
+            org.opencontainers.image.version=${{ steps.metadata.outputs.tag }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
           cache-from: type=gha,scope=release
           cache-to: type=gha,scope=release,mode=max
 
-      - name: Create or update GitHub release
+      - name: Validate image architectures
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_NOTES_PATH: ${{ runner.temp }}/release-notes.md
-          RELEASE_TAG: ${{ github.ref_name }}
-          IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          RELEASE_DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
         run: |
           set -euo pipefail
+          docker buildx imagetools inspect "$IMAGE@$RELEASE_DIGEST" --raw > "$RUNNER_TEMP/manifest.json"
+          node scripts/release-metadata.mjs platforms "$RUNNER_TEMP/manifest.json"
+
+      - uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+        with:
+          cosign-release: v2.6.1
+
+      - name: Verify Cosign binary
+        run: |
+          set -euo pipefail
+          cosign_path="$(command -v cosign)"
+          printf '%s  %s\n' '064954c5d8c7e3b28188eee5b1727b31c411550bc5fefd41aa672d3c761d103a' "$cosign_path" | sha256sum --check
+
+      - name: Sign and verify image digest
+        env:
+          RELEASE_DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          verify() {
+            cosign verify "$IMAGE@$RELEASE_DIGEST" \
+              --certificate-identity 'https://github.com/botlearn-ai/open-paseo-hub/.github/workflows/release.yml@refs/heads/main' \
+              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+              --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+              --certificate-github-workflow-ref refs/heads/main \
+              --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
+          }
+          # Successful reruns reuse the existing verifiable signature; Rekor or
+          # registry errors may never bypass the final verification gate.
+          if ! verify; then cosign sign --yes "$IMAGE@$RELEASE_DIGEST"; fi
+          verify
+
+      - name: Publish immutable version tag
+        env:
+          RELEASE_TAG: ${{ steps.metadata.outputs.tag }}
+          RELEASE_DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+        run: bash scripts/release-registry.sh version
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.metadata.outputs.tag }}
+          RELEASE_DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node scripts/release-metadata.mjs notes "$RUNNER_TEMP/release-notes.md"
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --notes-file "$RELEASE_NOTES_PATH"
-            exit 0
+            gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest=false \
+              --title "Open Paseo Hub $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
-          args=(--verify-tag --title "Paseo Hub $RELEASE_TAG" --notes-file "$RELEASE_NOTES_PATH")
-          if [[ "$IS_PRERELEASE" == "true" ]]; then
-            args+=(--prerelease)
-          fi
-          gh release create "$RELEASE_TAG" "${args[@]}"
+      - name: Promote latest only for current main
+        id: latest
+        env:
+          RELEASE_DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+        run: bash scripts/release-registry.sh latest
+
+      - name: Mark latest GitHub release
+        if: steps.latest.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.metadata.outputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --latest

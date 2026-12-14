@@ -1,0 +1,73 @@
+name: Sync upstream
+
+on:
+  schedule:
+    # Beijing 00:00; GitHub may delay scheduled jobs during peak load.
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.repository == 'botlearn-ai/open-paseo-hub' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.upstream.outputs.changed }}
+      head: ${{ steps.upstream.outputs.head }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - id: upstream
+        run: node scripts/sync-upstream.mjs inspect
+
+  sync:
+    environment: upstream-sync
+    needs: inspect
+    if: needs.inspect.outputs.changed == 'true' && github.repository == 'botlearn-ai/open-paseo-hub' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate sync App configuration
+        env:
+          APP_ID: ${{ vars.SYNC_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+        run: |
+          test -n "$APP_ID" || { echo 'Configure vars.SYNC_APP_CLIENT_ID'; exit 1; }
+          test -n "$APP_PRIVATE_KEY" || { echo 'Configure secrets.SYNC_APP_PRIVATE_KEY'; exit 1; }
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app
+        with:
+          app-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: botlearn-ai
+          repositories: open-paseo-hub
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Merge upstream and create or update the review PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          UPSTREAM_SHA: ${{ needs.inspect.outputs.head }}
+        run: |
+          git config user.name 'open-paseo-hub sync[bot]'
+          git config user.email 'open-paseo-hub-sync@users.noreply.github.com'
+          gh auth setup-git
+          node scripts/sync-upstream.mjs publish "$UPSTREAM_SHA"

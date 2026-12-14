@@ -1,16 +1,13 @@
-<p align="center">
-  <img src="https://paseo.sh/logo.svg" width="64" height="64" alt="Paseo logo">
-</p>
+# Open Paseo Hub
 
-<h1 align="center">Paseo Hub</h1>
+[![CI](https://github.com/botlearn-ai/open-paseo-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/botlearn-ai/open-paseo-hub/actions/workflows/ci.yml)
 
-<p align="center">Run coding agents from GitHub, Linear, Slack, and Discord on your own Paseo daemons.</p>
+BotLearn maintains this independent Apache-2.0 fork of [getpaseo/hub](https://github.com/getpaseo/hub).
+It adds a reviewed daily upstream sync, CI checks and signed multi-platform Docker releases.
+You can build the image from source with Docker Compose. The fork does not publish an npm package.
 
-<p align="center">
-  <a href="https://paseo.sh/docs/hub">Docs</a> ·
-  <a href="https://github.com/getpaseo/paseo">Paseo</a> ·
-  <a href="LICENSE">Apache 2.0</a>
-</p>
+[Releases](https://github.com/botlearn-ai/open-paseo-hub/releases) ·
+[Contributing](CONTRIBUTING.md) · [Maintainer guide](MAINTAINERS.md) · [Upstream docs](https://paseo.sh/docs/hub)
 
 > [!WARNING]
 > Paseo Hub is in early development. Expect breaking changes and data loss. [Join the Paseo Discord](https://discord.gg/jz8T2uahpH) to learn more about the project.
@@ -31,10 +28,13 @@ Paseo Hub is the self-hosted automation layer for [Paseo](https://paseo.sh). Con
 
 ## Quick start
 
-You need Node.js and [Paseo installed and running](https://paseo.sh/docs).
+Use Node.js 22, npm and a [running Paseo daemon](https://paseo.sh/docs).
 
 ```sh
-npx @getpaseo/hub
+git clone https://github.com/botlearn-ai/open-paseo-hub.git
+cd open-paseo-hub
+npm ci
+npm run dev
 ```
 
 Open the local URL printed by Hub. Create the operator account, then follow the browser setup to connect GitHub, Slack, or Discord. Slack Socket Mode works without a public URL.
@@ -54,7 +54,7 @@ See the [Hub documentation](https://paseo.sh/docs/hub) for PostgreSQL, Docker, p
 You need Node.js and npm. A fresh checkout runs with an embedded database and no external services:
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
@@ -71,8 +71,8 @@ Embedded mode supports one Hub process per data directory. Docker Compose contin
 You need Docker, Docker Compose, and a public HTTPS URL when connecting external providers.
 
 ```sh
-git clone https://github.com/getpaseo/hub.git
-cd hub
+git clone https://github.com/botlearn-ai/open-paseo-hub.git
+cd open-paseo-hub
 cp .env.example .env
 ```
 
@@ -108,7 +108,7 @@ addresses.
 Then start Hub and PostgreSQL:
 
 ```sh
-docker compose up -d
+docker compose up --build -d
 ```
 
 Open `PASEO_HUB_APP_URL`, sign in with the bootstrap account, and replace its temporary password. Connect a daemon with:
@@ -117,7 +117,8 @@ Open `PASEO_HUB_APP_URL`, sign in with the bootstrap account, and replace its te
 paseo hub connect https://hub.example.com
 ```
 
-The image is published as `ghcr.io/getpaseo/hub:latest`.
+Compose builds the checked-out source. The signed release images are stored in a private AWS ECR registry.
+Back up PostgreSQL before upgrading. Hub applies migrations when it starts.
 
 Before your first Fly deploy, copy `fly.example.toml` to `fly.toml` in your Hub checkout.
 Set `app`, `primary_region`, and `PASEO_HUB_APP_URL` to match your Fly app.
@@ -196,4 +197,4 @@ Each Hub serves a self-hosted API reference at `/api/reference` and its generate
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE). This fork retains the upstream license and attribution.

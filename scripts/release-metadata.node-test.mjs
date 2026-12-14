@@ -75,6 +75,11 @@ test("release contract guards publisher scope, signed digest and immutable promo
     "utf8",
   );
   assert.match(workflow, /workflow_call:/);
+  assert.match(
+    workflow,
+    /group: open-paseo-hub-release\n  queue: max\n  cancel-in-progress: false/,
+  );
+  assert.ok(workflow.includes("GH_REPO: ${{ github.repository }}"), "gh must target this fork");
   assert.match(workflow, /github\.repository == 'botlearn-ai\/open-paseo-hub'/);
   assert.match(workflow, /github\.event_name == 'push'/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);

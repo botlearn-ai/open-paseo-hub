@@ -12,9 +12,11 @@ permissions:
 
 concurrency:
   group: open-paseo-hub-release
+  queue: max
   cancel-in-progress: false
 
 env:
+  GH_REPO: ${{ github.repository }}
   AWS_REGION: us-east-1
   IMAGE: 928112001319.dkr.ecr.us-east-1.amazonaws.com/open/paseo-hub
 

@@ -74,6 +74,10 @@ test("release contract guards publisher scope, signed digest and immutable promo
     new URL("../.github/workflows/release.yml", import.meta.url),
     "utf8",
   );
+  assert.equal(image, "928112001319.dkr.ecr.us-east-1.amazonaws.com/open/open-paseo-hub");
+  assert.ok(workflow.includes("IMAGE: " + image));
+  const registry = readFileSync(new URL("./release-registry.sh", import.meta.url), "utf8");
+  assert.match(registry, /^repository=open\/open-paseo-hub$/m);
   assert.match(workflow, /workflow_call:/);
   assert.match(
     workflow,

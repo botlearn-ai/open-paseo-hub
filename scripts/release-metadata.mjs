@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export const image = "928112001319.dkr.ecr.us-east-1.amazonaws.com/open/paseo-hub";
+export const image = "928112001319.dkr.ecr.us-east-1.amazonaws.com/open/open-paseo-hub";
 
 export function releaseMetadata({ sha, runNumber, commitDate }) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("A full commit SHA is required.");

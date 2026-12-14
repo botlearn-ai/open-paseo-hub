@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ECR tags are immutable except latest and Cosign signature envelopes. Build only
 # the SHA tag first, so a retry after any subsequent failure reuses that image.
-repository=open/paseo-hub
+repository=open/open-paseo-hub
 lookup() {
   local tag="$1" result
   result="$(aws ecr batch-get-image --repository-name "$repository" --image-ids "imageTag=$tag" --output json)"

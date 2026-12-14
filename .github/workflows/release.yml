@@ -18,7 +18,7 @@ concurrency:
 env:
   GH_REPO: ${{ github.repository }}
   AWS_REGION: us-east-1
-  IMAGE: 928112001319.dkr.ecr.us-east-1.amazonaws.com/open/paseo-hub
+  IMAGE: 928112001319.dkr.ecr.us-east-1.amazonaws.com/open/open-paseo-hub
 
 jobs:
   release:

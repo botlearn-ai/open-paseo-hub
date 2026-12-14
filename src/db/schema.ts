@@ -1597,3 +1597,30 @@ export const executionCredentialLeases = pgTable(
   },
   (table) => [index("execution_credential_leases_execution_idx").on(table.executionId)],
 );
+
+// The source receipt is durable before any external side effect. Only batch leaders are scheduled.
+export const alertEvents = pgTable(
+  "alert_events",
+  {
+    id: uuid().primaryKey(),
+    route: text().notNull(),
+    policy: text().notNull(),
+    eventId: text("event_id").notNull(),
+    fingerprint: text().notNull(),
+    payload: jsonb().notNull(),
+    batchId: uuid("batch_id").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    state: jsonb().notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    lease: uuid(),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("alert_event_identity").on(table.route, table.eventId),
+    index("alert_due")
+      .on(table.route, table.dueAt)
+      .where(sql`${table.dueAt} is not null`),
+    index("alert_batch").on(table.batchId),
+    index("alert_fingerprint").on(table.route, table.fingerprint, table.receivedAt),
+  ],
+);

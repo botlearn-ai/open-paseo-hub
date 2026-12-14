@@ -34,6 +34,7 @@ import { HomeDashboard } from "./home/dashboard.js";
 import type { ProviderConnectionRegistration } from "./providers/registration.js";
 
 export interface ApplicationCompositionOptions {
+  alerts?: import("./app.js").HubRuntimeOptions["alerts"];
   database: Database | null;
   auth: AuthServer | null;
   /** The composition root's single EntitlementsService; present whenever a database is. */
@@ -92,6 +93,7 @@ async function createOwnedApplicationRuntime(
   }
 
   const application = createHubApplication({
+    alerts: options.alerts,
     database: options.database,
     entitlements: options.entitlements,
     providerFactories: registrations.flatMap((registration) => registration.triggerProviders),

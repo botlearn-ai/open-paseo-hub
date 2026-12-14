@@ -1,3 +1,4 @@
+import { createDelivery, type FeishuDelivery } from "./delivery.js";
 import { z } from "zod";
 import { ProviderVerificationError } from "../../contracts.js";
 import { FEISHU_API_ORIGINS, type FeishuAppConfig } from "./contracts.js";
@@ -64,9 +65,9 @@ export class FeishuApiError extends Error {
 }
 
 export function createFeishuClient(
-  config: FeishuAppConfig,
+  config: Pick<FeishuAppConfig, "appId" | "appSecret" | "domain">,
   options: { readonly fetch?: typeof fetch; readonly now?: () => Date } = {},
-): FeishuClient {
+): FeishuClient & FeishuDelivery {
   const fetchImpl = options.fetch ?? fetch;
   const now = options.now ?? (() => new Date());
   const origin = FEISHU_API_ORIGINS[config.domain];
@@ -77,12 +78,13 @@ export function createFeishuClient(
   async function call(
     operation: string,
     path: string,
-    init: { method: "GET" | "POST"; body?: unknown; token?: string },
+    init: { method: "GET" | "POST" | "PATCH"; body?: unknown; token?: string },
   ): Promise<{ status: number; json: unknown }> {
     let response: Response;
     try {
       response = await fetchImpl(`${origin}${path}`, {
         method: init.method,
+        redirect: "error",
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           ...(init.token === undefined ? {} : { Authorization: `Bearer ${init.token}` }),
@@ -167,6 +169,20 @@ export function createFeishuClient(
   }
 
   return {
+    ...createDelivery(async (path, method, body) => {
+      const token = await tenantToken();
+      const { status, json } = await call("notification", path, { method, token, body });
+      const result = ApiResponseSchema.safeParse(json);
+      if (status !== 200 || !result.success || result.data.code !== 0) {
+        if (result.success && result.data.code === 99991663) cachedToken = undefined;
+        throw new FeishuApiError(
+          "notification",
+          status,
+          result.success ? result.data.code : undefined,
+        );
+      }
+      return result.data.data;
+    }),
     botInfo() {
       cachedBot ??= fetchBotInfo().catch((error: unknown) => {
         cachedBot = undefined;

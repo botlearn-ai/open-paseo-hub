@@ -57,6 +57,9 @@ import type { EntitlementsService } from "./entitlements/service.js";
 import type { ExecutionAuthority } from "./execution-authority/index.js";
 
 export interface HubRuntimeOptions {
+  alerts?:
+    | Pick<import("./alerts/index.js").Alerts, "handle" | "threadContext" | "healthy">
+    | undefined;
   integrationTools?: import("./integration-tools/index.js").IntegrationToolHandlers;
   database: Database | null;
   /** Required end to end so the executions meter can never be silently skipped. */
@@ -94,6 +97,7 @@ export interface HubRuntime {
 }
 
 export interface HubOperations {
+  alertsHealthy?(): boolean;
   handleDaemonEnrollment(request: Request): Promise<Response>;
   handleDaemonRevocation(request: Request, daemonId: string): Promise<Response>;
   handleDaemonPermissionUpdate(request: Request, daemonId: string): Promise<Response>;
@@ -167,6 +171,9 @@ export function createHubApplication(options: HubRuntimeOptions): HubApplication
       : (options.providerFactories ?? []).map((factory) =>
           factory({
             configurationStoreForProject: storeForProject,
+            ...(options.alerts
+              ? { threadContext: options.alerts.threadContext.bind(options.alerts) }
+              : {}),
             connectionsForProject:
               options.connectionsForProject ??
               (() => () => {
@@ -308,6 +315,7 @@ export function createHubApplication(options: HubRuntimeOptions): HubApplication
   );
   const publicApi = createPublicApi(options.publicApi, publicOperations);
   const operations: HubOperations = {
+    alertsHealthy: () => options.alerts?.healthy() ?? false,
     handleDaemonEnrollment: (request) =>
       options.database === null
         ? databaseUnavailable()
@@ -350,15 +358,18 @@ export function createHubApplication(options: HubRuntimeOptions): HubApplication
       attachments === undefined
         ? databaseUnavailable()
         : attachments.handle(request, executionId, attachmentId),
-    handleWebhookDelivery: (request, endpointId) =>
-      options.database === null || options.entitlements === null
+    handleWebhookDelivery: (request, endpointId) => {
+      if (options.alerts && endpointId.startsWith("alert_"))
+        return options.alerts.handle(request, endpointId);
+      return options.database === null || options.entitlements === null
         ? databaseUnavailable()
         : handleWebhookDelivery(
             request,
             endpointId,
             options.database.webhooks,
             options.entitlements,
-          ),
+          );
+    },
     handleManualTrigger: (request, entrypoint) =>
       manualSource === undefined
         ? databaseUnavailable()

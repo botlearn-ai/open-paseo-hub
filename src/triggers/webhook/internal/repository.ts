@@ -157,6 +157,8 @@ export class WebhookRepository implements WebhookStore {
       const configuration = parseCompiledHubConfig(revision.normalized_configuration);
       const configured = configuration.triggers.find(({ on }) => on === "webhook.received");
       if (!configured) throw new Error("Webhook trigger configuration is missing.");
+      if (input.permit && !input.permit(trigger.organization_id, configured))
+        return { status: "disabled" };
       const receiptId = randomUUID();
       await client.query(
         `insert into provider_event_receipts

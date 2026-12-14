@@ -12,3 +12,5 @@ export const feishuIntegration = defineIntegration({
   connection: feishuConnectionCapability,
   triggers: feishuTriggersCapability,
 });
+export { createFeishuClient } from "./internal/client.js";
+export type { FeishuDelivery } from "./internal/delivery.js";

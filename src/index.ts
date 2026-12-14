@@ -1,3 +1,4 @@
+import { createAlerts } from "./alerts/index.js";
 import { randomBytes } from "node:crypto";
 import { validateHeaderName, type IncomingMessage } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -156,7 +157,15 @@ async function createProductionRuntime(): Promise<ApplicationRuntime> {
         return begin(new Request(url, { method: "POST", headers: request.headers }));
       },
     });
+    const alerts = createAlerts(process.env["PASEO_HUB_ALERTS"], {
+      runtime,
+      locks,
+      database,
+      entitlements: entitlements.service,
+    });
+    if (alerts) resources.own(() => alerts.stop());
     const application = await createApplicationRuntime({
+      ...(alerts ? { alerts } : {}),
       database,
       auth,
       entitlements: entitlements.service,
@@ -178,6 +187,7 @@ async function createProductionRuntime(): Promise<ApplicationRuntime> {
     const receiptRetention = new ReceiptRetention(runtime);
     resources.own(() => receiptRetention.stop());
     receiptRetention.start();
+    alerts?.start();
     return application;
   } catch (error) {
     await resources.close();

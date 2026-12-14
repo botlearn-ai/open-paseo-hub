@@ -12,6 +12,12 @@ import type {
 import type { SlackDeliveryStatus } from "../triggers/slack/source/index.js";
 
 export interface TriggerProviderResources {
+  threadContext?: (
+    organizationId: string,
+    trigger: string,
+    chat: string,
+    root: string,
+  ) => Promise<string | undefined>;
   configurationStoreForProject: (projectId: string) => ProjectConfigurationStore;
   connectionsForProject: (projectId: string) => ConnectionResolver;
   attachments?: AttachmentCapabilityRegistry;

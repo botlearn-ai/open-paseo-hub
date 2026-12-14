@@ -1,3 +1,4 @@
+import type { CompiledTrigger } from "../../config/compiler.js";
 import type { EntitlementsService } from "../../entitlements/service.js";
 import { readBoundedRequestBody } from "../../http/request-body.js";
 import type { TriggerProvider } from "../index.js";
@@ -39,6 +40,8 @@ export interface WebhookStore {
     idempotencyKey: string | null;
     delivery: WebhookDelivery;
     hasExecutionHeadroom: boolean;
+    /** Internal callers can restrict which locked revision may run. Never sourced from HTTP. */
+    permit?: (organizationId: string, trigger: CompiledTrigger) => boolean;
   }): Promise<WebhookAcceptance>;
 }
 
@@ -63,15 +66,23 @@ export async function handleWebhookDelivery(
   }
   const delivery = await readDelivery(request);
   if (delivery instanceof Response) return delivery;
-  const { used, limit } = await entitlements.usage(organizationId, "executions.monthly");
-  const result = await store.accept({
+  const result = await submitWebhook(store, entitlements, organizationId, {
     endpointId,
     token,
     idempotencyKey,
     delivery,
-    hasExecutionHeadroom: limit === null || used < limit,
   });
   return acceptanceResponse(result);
+}
+
+export async function submitWebhook(
+  store: WebhookStore,
+  entitlements: EntitlementsService,
+  organizationId: string,
+  input: Omit<Parameters<WebhookStore["accept"]>[0], "hasExecutionHeadroom">,
+) {
+  const { used, limit } = await entitlements.usage(organizationId, "executions.monthly");
+  return store.accept({ ...input, hasExecutionHeadroom: limit === null || used < limit });
 }
 
 async function readDelivery(request: Request): Promise<WebhookDelivery | Response> {

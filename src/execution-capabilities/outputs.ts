@@ -1,5 +1,6 @@
 import { integrationToolDefinitions } from "../integration-tools/index.js";
 import type { IntegrationToolGrants } from "../integration-tools/grants.js";
+import type { IntegrationRegistry } from "../integrations/registry.js";
 import type { JsonValue } from "../config/compiler.js";
 import { compileFinishExecutionArguments } from "../workflows/json-schema.js";
 
@@ -35,7 +36,9 @@ export interface OutputExecutionInput {
   outputContext: unknown;
 }
 
-export type OutputExecutor = (input: OutputExecutionInput) => Promise<void>;
+export type OutputExecutor = (
+  input: OutputExecutionInput,
+) => Promise<void | { readonly externalObjectId?: string }>;
 
 export interface OutputCapability {
   readonly type: string;
@@ -57,16 +60,7 @@ function finishExecutionToolDescription(outputSchema: JsonValue | undefined): st
     : "Completes this execution and records the configured structured output.";
 }
 
-export const replyOutputTool: OutputToolDefinition = {
-  name: "reply",
-  description: "Sends a reply to the conversation that triggered this execution.",
-  inputSchema: {
-    type: "object",
-    properties: { content: { type: "string", minLength: 1 } },
-    required: ["content"],
-    additionalProperties: false,
-  },
-};
+export { replyOutputTool } from "./reply-tool.js";
 
 export function outputContextProvider(provider: string): (outputContext: unknown) => boolean {
   return (outputContext) =>
@@ -157,6 +151,7 @@ export function executionToolDefinitions(
   outputSchema: JsonValue | undefined,
   materializedOutputs: readonly MaterializedOutputCapability[],
   grants?: IntegrationToolGrants,
+  registry?: IntegrationRegistry,
 ): readonly OutputToolDefinition[] {
   return [
     {
@@ -172,7 +167,7 @@ export function executionToolDefinitions(
           : `${capability.tool.description} (up to ${String(declaration.max)} times).`,
       inputSchema: capability.tool.inputSchema,
     })),
-    ...integrationToolDefinitions(grants),
+    ...integrationToolDefinitions(grants, registry),
   ];
 }
 

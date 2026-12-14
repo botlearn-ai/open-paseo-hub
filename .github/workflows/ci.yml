@@ -285,12 +285,3 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key)  \(.value.result)"' <<< "$RESULTS"
           jq -e 'length == 10 and all(.[]; .result == "success")' <<< "$RESULTS"
-
-  release:
-    needs: gate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'botlearn-ai/open-paseo-hub'
-    permissions:
-      contents: write
-      id-token: write
-      actions: read
-    uses: ./.github/workflows/release.yml

@@ -53,16 +53,27 @@ upstream history and avoid repeated imports.
 
 Protected main requires a PR and a passing **CI Gate**, including workflow lint, release and
 sync tests and the nine application checks. PR jobs use hosted runners and read-only access.
-Only a successful main push calls the [release workflow](.github/workflows/release.yml).
-It obtains a short-lived AWS role by OIDC, builds Linux amd64 and arm64, and verifies the
-multi-platform index and its keyless Cosign signature before promoting the version.
+Pull requests and pushes to main run CI only. To publish a signed image, wait for the
+main push CI to pass, then open [Actions → Release](https://github.com/botlearn-ai/open-paseo-hub/actions/workflows/release.yml),
+choose **Run workflow**, select **main** and leave **verify_only** unchecked. From the CLI:
 
-The version is `vYYYY.M.<CI run number>` using the commit's UTC date. The commit tag is
+```sh
+gh workflow run release.yml --repo botlearn-ai/open-paseo-hub --ref main
+```
+
+The workflow pins the selected commit and verifies its successful main push CI and
+**CI Gate** before requesting AWS credentials. Other refs cannot publish. To check
+eligibility without publishing, select **verify_only** or add `-f verify_only=true` to
+the command. Publishing uses a short-lived AWS role via OIDC, builds Linux amd64
+and arm64 images, and verifies the multi-platform index and keyless Cosign signature.
+
+The version is `vYYYY.M.<CI run number>` using the commit's UTC date and its main push
+CI run number. Repeat dispatches for that commit reuse the same version. The commit tag is
 `sha-<full commit>`. Both are immutable. Only the current main revision may move `latest`.
 GitHub Releases record the digest, upstream baseline, commits and migration changes.
 The package version tracks upstream independently and npm publication is disabled.
 
-If publication fails, inspect the failed step and rerun failed jobs on the same CI run.
+If publication fails, inspect the failed step and rerun failed jobs on the same Release run.
 The workflow reuses an existing commit image and rejects a conflicting version tag.
 Check both immutable tags and verify the digest as an authenticated registry reader:
 

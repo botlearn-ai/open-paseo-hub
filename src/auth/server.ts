@@ -219,7 +219,12 @@ export function createAuthServer(options: AuthServerOptions): AuthServer {
               user.email,
               invitationInReturnPath(await socialReturnPath(context), options.baseURL),
             );
-            if (!admitted) throw new APIError("FORBIDDEN", { message: "registration closed" });
+            if (!admitted) {
+              throw new APIError("FORBIDDEN", {
+                message: "registration closed",
+                code: "registration_closed",
+              });
+            }
           },
         },
       },
